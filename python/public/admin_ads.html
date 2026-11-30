@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>혼밥 밥친구 · 광고 관리자</title>
+<style>
+  :root { --brand:#b8430f; --line:#eee; }
+  * { box-sizing:border-box }
+  body { margin:0; font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:#f7f5f2; color:#222 }
+  main { max-width:760px; margin:0 auto; padding:16px; display:grid; gap:16px }
+  h1 { font-size:20px; margin:8px 0 0 } h2 { font-size:16px; margin:0 0 10px }
+  .box { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px }
+  input[type=text], input[type=password] { width:100%; padding:10px; border:1px solid #ccc; border-radius:10px; font-size:15px }
+  button { padding:8px 14px; border-radius:10px; border:1px solid #ccc; background:#fff; font-weight:600; font-size:14px; cursor:pointer }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff }
+  button:disabled { opacity:.5; cursor:default }
+  .row { display:flex; gap:8px; align-items:center }
+  .muted { color:#888; font-size:13px }
+  .err { color:#c00; font-size:14px; margin:8px 0 0 }
+  .cand { display:flex; justify-content:space-between; gap:8px; padding:10px; border:1px solid var(--line); border-radius:10px; margin-top:6px }
+  .thumbs { display:flex; gap:8px; flex-wrap:wrap }
+  .thumbs button { padding:0; border:3px solid transparent; border-radius:10px; width:78px; height:78px; overflow:hidden }
+  .thumbs button.on { border-color:var(--brand) }
+  .thumbs img { width:100%; height:100%; object-fit:cover; display:block }
+  /* 앱 목록 줄과 비슷한 미리보기 */
+  .listrow { display:flex; gap:10px; align-items:center; padding:10px; border-radius:12px }
+  .listrow .ico { width:48px; height:48px; border-radius:10px; background:#f3e6cf; display:grid; place-items:center; font-size:26px; flex:0 0 48px }
+  .listrow h5 { margin:0; font-size:15px } .listrow small { color:#555 } .listrow .r { margin-left:auto; text-align:right }
+  li { list-style:none } ul { padding:0; margin:0; display:grid; gap:6px }
+  .adli { width:100%; text-align:left; background:#fafafa }
+  [hidden] { display:none !important }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="box" style="max-width:360px;margin:60px auto 0;width:100%">
+    <h1 style="margin-bottom:12px">광고 관리자</h1>
+    <form id="loginForm" class="row"><input id="pw" type="password" placeholder="관리자 비밀번호" autocomplete="current-password"><button class="primary">들어가기</button></form>
+    <p id="loginErr" class="err" hidden></p>
+  </section>
+
+  <div id="app" hidden style="display:grid;gap:16px">
+    <h1>광고 카드 만들기</h1>
+
+    <section class="box">
+      <h2>1. 가게 고르기 (팀 혼밥 DB 391곳 · 홈페이지 주소도 돼요)</h2>
+      <form id="searchForm" class="row"><input id="q" type="text" placeholder="가게 이름 · 주소 · 홈페이지 (예: 이삭토스트 / 동성로2길 83 / https://...)"><button class="primary">찾기</button></form>
+      <div id="cands"></div>
+      <details style="margin-top:12px">
+        <summary class="muted" style="cursor:pointer">DB에 없는 가게예요 → 구글로 찾기</summary>
+        <form id="googleForm" class="row" style="margin-top:8px"><input id="gq" type="text" placeholder="상호명 + 동네 (예: OO식당 동성로)"><button>구글로 만들기</button></form>
+      </details>
+      <p id="err" class="err" role="alert" hidden></p>
+    </section>
+
+    <section id="edit" class="box" hidden>
+      <div class="row" style="justify-content:space-between"><h2 id="editTitle">미리보기</h2><button id="close">닫기</button></div>
+      <div id="preview" style="max-width:420px;margin-bottom:14px"></div>
+      <h2 style="font-size:14px">사진 고르기 (간판·로고가 잘 보이는 걸로)</h2>
+      <div id="thumbs" class="thumbs"></div>
+      <h2 style="font-size:14px;margin-top:14px">광고 문구</h2>
+      <div class="row"><input id="headline" type="text" maxlength="60"><button id="saveHeadline">문구 저장</button></div>
+      <small id="count" class="muted"></small>
+      <div class="row" style="margin-top:14px"><button id="publish" class="primary">게시</button><button id="del" style="color:#c00">삭제</button></div>
+    </section>
+
+    <section class="box">
+      <h2 id="listTitle">전체 광고</h2>
+      <ul id="list"></ul>
+    </section>
+  </div>
+</main>
+<script src="ads.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MAX = 30, KEY = 'honbap-ad-admin';
+let pw = '', ads = [], cur = null, busy = false;
+
+async function api(method, query = '', body) {
+  const r = await fetch('/api/ads' + (query ? '?' + query : ''), {
+    method, headers: { 'content-type': 'application/json', 'x-admin-password': pw },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `요청 실패 (${r.status})`);
+  return j;
+}
+function showErr(e) { const p = $('#err'); p.textContent = e ? e.message || e : ''; p.hidden = !e; }
+async function run(fn) {
+  if (busy) return; busy = true; showErr(null); document.body.style.cursor = 'progress';
+  try { await fn(); } catch (e) { showErr(e); } finally { busy = false; document.body.style.cursor = ''; }
+}
+async function reload() { ads = (await api('GET', 'all=1')).ads; renderList(); if (cur) select(cur.id); }
+
+async function login(p) {
+  pw = p;
+  try { await reload(); sessionStorage.setItem(KEY, p); $('#login').hidden = true; $('#app').hidden = false; }
+  catch (e) { sessionStorage.removeItem(KEY); const x = $('#loginErr'); x.textContent = e.message; x.hidden = false; }
+}
+$('#loginForm').onsubmit = e => { e.preventDefault(); login($('#pw').value); };
+if (sessionStorage.getItem(KEY)) login(sessionStorage.getItem(KEY));
+
+const isUrl = q => /^https?:\/\//i.test(q) || (!/\s/.test(q) && /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(\/\S*)?$/i.test(q));
+$('#searchForm').onsubmit = e => {
+  e.preventDefault();
+  const q = $('#q').value.trim(); if (!q) return;
+  if (isUrl(q)) {   // 홈페이지 주소: 읽어서 바로 초안을 만든다
+    $('#cands').innerHTML = '<p class="muted">홈페이지를 읽고 간판·로고를 찾는 중… (10초쯤 걸려요)</p>';
+    draft({ url: q }, e.submitter, () => { $('#cands').innerHTML = ''; });
+    return;
+  }
+  run(async () => {
+    const { stores } = await api('GET', 'search=' + encodeURIComponent(q));
+    $('#cands').innerHTML = stores.length ? stores.map(s =>
+      `<div class="cand"><div><b>${esc(s.icon)} ${esc(s.name)}</b> <span class="muted">${esc(s.category)}</span><br>
+       <span class="muted">${esc(s.address)}${s.solo_reviews ? ` · 혼밥 좋아요 ${s.solo_reviews}` : ''}${s.one_serving ? ` · ${esc(s.one_serving)}` : ''}</span></div>
+       <button class="primary" data-rid="${esc(s.restaurant_id)}">광고 만들기</button></div>`).join('')
+      : '<p class="muted">DB에서 찾지 못했어요. 이름 일부만 넣거나, 아래 "구글로 찾기"를 써 보세요.</p>';
+    $('#cands').querySelectorAll('[data-rid]').forEach(b => b.onclick = () => draft({ restaurant_id: b.dataset.rid }, b));
+  });
+};
+$('#googleForm').onsubmit = e => { e.preventDefault(); draft({ query: $('#gq').value }, e.submitter); };
+
+function draft(body, btn, done) {
+  run(async () => {
+    const old = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = '만드는 중…'; }
+    try { const card = await api('POST', '', { action: 'draft', ...body }); cur = card; await reload(); }
+    finally { if (btn) { btn.disabled = false; btn.textContent = old; } if (done) done(); }
+  });
+}
+
+function select(id) {
+  cur = ads.find(a => a.id === id) || null;
+  $('#edit').hidden = !cur; if (!cur) return;
+  $('#editTitle').textContent = `미리보기 · ${cur.status === 'published' ? '✅ 게시 중' : '📝 초안'}`;
+  $('#preview').innerHTML = HonbapAds.adRow(cur);
+  const c = cur.photo_candidates || [];
+  $('#thumbs').innerHTML = (c.length ? c.map(p => `<button class="${p.name === cur.photo_name ? 'on' : ''}" data-photo="${esc(p.name)}" title="${esc(p.attribution)}"><img src="/api/ads?photo=${encodeURIComponent(p.name)}&w=200" alt="사진 후보" loading="lazy"></button>`).join('')
+    : '<span class="muted">홈페이지·구글에서 사진을 찾지 못했어요. 업종 아이콘으로 보여요.</span>') +
+    (c.length ? `<button data-photo="" class="${cur.photo_name ? '' : 'on'}" style="font-size:12px">사진 없이</button>` : '');
+  $('#thumbs').querySelectorAll('[data-photo]').forEach(b => b.onclick = () => update({ photo_name: b.dataset.photo || null }));
+  $('#headline').value = cur.headline; count();
+  $('#publish').textContent = cur.status === 'published' ? '게시 취소' : '게시';
+  $('#publish').className = cur.status === 'published' ? '' : 'primary';
+}
+function count() { const n = [...$('#headline').value.trim()].length; $('#count').textContent = `${n} / ${MAX}자`; $('#count').style.color = n > MAX || !n ? '#c00' : ''; $('#saveHeadline').disabled = !n || n > MAX; }
+$('#headline').oninput = count;
+function update(patch) { run(async () => { await api('POST', '', { action: 'update', id: cur.id, ...patch }); await reload(); }); }
+$('#saveHeadline').onclick = () => update({ headline: $('#headline').value });
+$('#publish').onclick = () => update({ status: cur.status === 'published' ? 'draft' : 'published' });
+$('#del').onclick = () => { if (confirm(`"${cur.name}" 광고를 삭제할까요? 되돌릴 수 없어요.`)) run(async () => { await api('POST', '', { action: 'delete', id: cur.id }); cur = null; await reload(); $('#edit').hidden = true; }); };
+$('#close').onclick = () => { cur = null; $('#edit').hidden = true; };
+
+function renderList() {
+  $('#listTitle').textContent = `전체 광고 (${ads.length})`;
+  $('#list').innerHTML = ads.length ? ads.map(a => `<li><button class="adli" data-id="${esc(a.id)}">${a.status === 'published' ? '✅' : '📝'} <b>${esc(a.name)}</b> — ${esc(a.headline)}</button></li>`).join('')
+    : '<li class="muted">아직 광고가 없어요.</li>';
+  $('#list').querySelectorAll('[data-id]').forEach(b => b.onclick = () => select(b.dataset.id));
+}
+</script>
+</body>
+</html>

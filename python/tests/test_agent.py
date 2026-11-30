@@ -33,7 +33,7 @@ class PlacesTest(unittest.TestCase):
         self.assertEqual(call["headers"]["X-Goog-Api-Key"], "k")
         self.assertNotIn("k", call["url"].split("?")[-1] if "?" in call["url"] else "")
         self.assertEqual(json.loads(call["body"])["textQuery"], "동성로 돼지국밥")
-        self.assertEqual(p["photos"][0], {"name": "places/G1/photos/a", "attribution": "김혼밥", "attribution_uri": "https://maps.google.com/u/1"})
+        self.assertEqual(p["photos"][0], {"name": "places/G1/photos/a", "attribution": "김혼밥", "attribution_uri": "https://maps.google.com/u/1", "source": "google"})
         self.assertAlmostEqual(p["lat"], 35.8681)
 
     def test_search_no_result_is_404(self):
@@ -225,3 +225,71 @@ class ImagesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHOP_PAGE = ('<html><head><meta property="og:site_name" content="동성로 돼지국밥">'
+             '<meta property="og:image" content="https://shop.example/sign.jpg"></head></html>')
+PUBLIC = lambda host: ["93.184.216.34"]  # noqa: E731
+
+
+class UrlDraftTest(unittest.TestCase):
+    def setUp(self):
+        db, ids = make_db()
+        self.stores = stores.load_stores(db, ids)
+        self.store = MemoryStore()
+
+    def deps(self, http, **over):
+        d = dict(stores=self.stores, ad_store=self.store, places_key="k", gemini_key="g", http=http, resolve=PUBLIC,
+                 now=lambda: "T1", new_id=lambda: "ad1")
+        d.update(over)
+        return d
+
+    def http(self, place=None, pick=0, page=SHOP_PAGE):
+        place = place or {**DB_STORE_PLACE, "photos": []}
+        return FakeHttp(
+            ("shop.example/sign.jpg", (200, {"content-type": "image/jpeg"}, b"SIGN")),
+            ("shop.example", (200, {"content-type": "text/html; charset=utf-8"}, page.encode("utf-8"))),
+            ("searchText", json_reply({"places": [place]} if place != "none" else {})),
+            ("generateContent", gemini({"photoIndex": pick, "headline": "간판 보고 찾아오세요"})),
+        )
+
+    def test_url_of_team_db_store_uses_db_facts_and_site_image(self):
+        card = agent.create_draft(self.deps(self.http()), url="https://shop.example/")
+        self.assertEqual(card["restaurant_id"], "MA002")
+        self.assertEqual(card["app_id"], 1002)
+        self.assertEqual(card["photo_name"], "https://shop.example/sign.jpg")
+        self.assertEqual(card["photo_source"], "site")
+        self.assertEqual(card["photo_attribution"], "가게 홈페이지")
+        self.assertEqual(card["photo_candidates"][0]["source"], "site")
+        self.assertEqual(card["source"], "url:https://shop.example/")
+
+    def test_url_of_store_not_in_db_uses_google_location(self):
+        page = '<meta property="og:site_name" content="새로 연 라멘집"><meta property="og:image" content="https://shop.example/sign.jpg">'
+        place = {**DB_STORE_PLACE, "displayName": {"text": "새로 연 라멘집"}}
+        card = agent.create_draft(self.deps(self.http(place=place, page=page)), url="shop.example")
+        self.assertIsNone(card["restaurant_id"])
+        self.assertEqual(card["name"], "새로 연 라멘집")
+        self.assertAlmostEqual(card["lat"], 35.8681)
+        self.assertEqual([p["source"] for p in card["photo_candidates"]], ["site", "google", "google"])
+
+    def test_url_without_google_match_still_makes_card(self):
+        page = '<meta property="og:site_name" content="새로 연 라멘집">'
+        card = agent.create_draft(self.deps(self.http(place="none", page=page)), url="https://shop.example")
+        self.assertEqual(card["name"], "새로 연 라멘집")
+        self.assertIsNone(card["lat"])
+        self.assertIsNone(card["photo_name"])
+
+    def test_platform_url_is_rejected(self):
+        with self.assertRaises(AdAgentError) as e:
+            agent.create_draft(self.deps(FakeHttp()), url="https://naver.me/abc")
+        self.assertEqual(e.exception.status, 422)
+
+    def test_db_store_gets_logo_from_google_website(self):
+        place = {**DB_STORE_PLACE, "websiteUri": "https://shop.example/", "photos": []}
+        card = agent.create_draft(self.deps(self.http(place=place)), restaurant_id="MA002")
+        self.assertEqual(card["photo_name"], "https://shop.example/sign.jpg")
+
+    def test_db_store_ignores_platform_website(self):
+        place = {**DB_STORE_PLACE, "websiteUri": "https://www.instagram.com/x", "photos": []}
+        card = agent.create_draft(self.deps(self.http(place=place)), restaurant_id="MA002")
+        self.assertIsNone(card["photo_name"])

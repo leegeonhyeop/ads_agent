@@ -1,18 +1,24 @@
 """광고 카드 만들기·고치기.
 
-create_draft(deps, restaurant_id=...)  팀 DB 가게로 초안 (이름·좌표·사실은 DB 값, 사진만 구글)
-create_draft(deps, query=...)          DB에 없는 가게: 구글로 찾아서 초안
+create_draft(deps, restaurant_id=...)  팀 DB 가게 (이름·좌표·사실은 DB 값, 사진은 홈페이지·구글)
+create_draft(deps, url=...)            가게 홈페이지 주소: 이름을 읽어 팀 DB → 구글 순서로 가게를 찾는다
+create_draft(deps, query=...)          DB에 없는 가게: 구글로 찾기
+
+사진 후보 = 홈페이지 이미지(og:image·로고, source "site") + 구글 사진(source "google").
+AI가 간판·로고가 잘 보이는 것을 고른다.
 """
 import math
+import re
 import uuid
 from datetime import datetime, timezone
 
-from . import copywriter, places
+from . import copywriter, places, site
 from .errors import AdAgentError
-from .stores import DEFAULT_ICON, get_store
+from .stores import DEFAULT_ICON, get_store, search_stores
 
 PHOTOS_FOR_AI = 4
-SAME_PLACE_M = 300  # 구글 장소가 DB 가게에서 이보다 멀면 다른 가게로 보고 사진을 쓰지 않는다
+SAME_PLACE_M = 300  # 구글 장소가 DB 가게에서 이보다 멀면 다른 가게로 보고 쓰지 않는다
+SITE_CREDIT = "가게 홈페이지"
 
 
 def _now():
@@ -26,53 +32,116 @@ def distance_m(lat1, lng1, lat2, lng2):
     return math.hypot(x, y) * 6371000
 
 
+def _resolve(deps):
+    return deps.get("resolve") or site._default_resolve
+
+
+def _site_candidates(info):
+    return [{"name": img, "attribution": SITE_CREDIT, "attribution_uri": info["url"], "source": "site"}
+            for img in info["images"]]
+
+
+def _site_info(url, deps):
+    """홈페이지를 읽되, 실패하면 None (DB 가게 사진 찾기 같은 '덤' 용도)."""
+    if not url:
+        return None
+    try:
+        return site.read_site(url, deps["http"], _resolve(deps))
+    except AdAgentError as error:
+        print(f"[ad-agent] 홈페이지에서 사진을 못 가져옴: {error.message}")
+        return None
+
+
 def _download(candidates, deps):
     got = []
-    for ref in candidates[:PHOTOS_FOR_AI]:
+    for ref in candidates:
+        if len(got) >= PHOTOS_FOR_AI:
+            break
         try:
-            status, image, mime = places.fetch_photo(ref["name"], 400, deps["places_key"], deps["http"])
+            if ref.get("source") == "site":
+                result = site.fetch_image(ref["name"], deps["http"], _resolve(deps))
+                image, mime = result if result else (None, None)
+            else:
+                status, image, mime = places.fetch_photo(ref["name"], 400, deps["places_key"], deps["http"])
         except Exception as error:
-            print(f"[ad-agent] 사진 받기 실패 {ref['name']}: {type(error).__name__}")
+            print(f"[ad-agent] 사진 받기 실패 {ref['name'][:80]}: {type(error).__name__}")
             continue
-        if status == 200 and image:
+        if image:
             got.append((ref, image, mime))
     return got
 
 
-def _google_photos_for(store, deps):
-    """팀 DB 가게의 구글 사진 후보와 구글 장소 번호. 못 찾거나 키가 없으면 빈 목록."""
+def _google_for(store, deps):
+    """팀 DB 가게에 맞는 구글 장소. 못 찾거나, 키가 없거나, 너무 멀면 None."""
     if not deps.get("places_key"):
-        return None, []
+        return None
     try:
         place = places.search_place(f"{store['name']} {store['address']}", deps["places_key"], deps["http"],
                                     near=(store["lat"], store["lng"]))
     except AdAgentError as error:
-        print(f"[ad-agent] 구글에서 사진을 찾지 못함: {error.message}")
-        return None, []
+        print(f"[ad-agent] 구글에서 가게를 찾지 못함: {error.message}")
+        return None
     if place["lat"] is None or distance_m(store["lat"], store["lng"], place["lat"], place["lng"]) > SAME_PLACE_M:
-        print(f"[ad-agent] 구글 장소가 DB 가게와 멀어서 사진을 쓰지 않음: {place['name']}")
-        return None, []
-    return place["place_id"], place["photos"]
+        print(f"[ad-agent] 구글 장소가 DB 가게와 멀어서 쓰지 않음: {place['name']}")
+        return None
+    return place
 
 
-def create_draft(deps, restaurant_id=None, query=None):
+def _norm(text):
+    return re.sub(r"\s+", "", text or "").lower()
+
+
+def _db_match(stores, name):
+    """홈페이지 이름과 같은 팀 DB 가게 (이름이 서로 포함될 때만)."""
+    for s in search_stores(stores, name, limit=3):
+        a, b = _norm(s["name"]), _norm(name)
+        if a and b and (a in b or b in a):
+            return s
+    return None
+
+
+def _google_only_store(place):
+    return {"restaurant_id": None, "app_id": None, "name": place["name"], "category": place["category"],
+            "icon": DEFAULT_ICON, "dong": "", "address": place["address"], "lat": place["lat"], "lng": place["lng"],
+            "solo_reviews": None, "one_serving": None, "main_menus": []}
+
+
+def create_draft(deps, restaurant_id=None, url=None, query=None):
+    place = None
+    site_photos = []
     if restaurant_id:
         store = get_store(deps["stores"], restaurant_id)
         if not store:
             raise AdAgentError("팀 DB에서 이 가게를 찾지 못했어요", 404)
-        place_id, candidates = _google_photos_for(store, deps)
+        place = _google_for(store, deps)
+        info = _site_info(place["website"], deps) if place and place.get("website") else None
+        site_photos = _site_candidates(info) if info else []
         source = f"db:{restaurant_id}"
+    elif url and url.strip():
+        info = site.read_site(url, deps["http"], _resolve(deps))  # 못 읽으면 관리자에게 이유를 보여 준다
+        site_photos = _site_candidates(info)
+        store = _db_match(deps["stores"], info["name"])
+        if store:
+            place = _google_for(store, deps)
+        else:
+            try:
+                place = places.search_place(info["name"], deps.get("places_key"), deps["http"]) if deps.get("places_key") else None
+            except AdAgentError as error:
+                print(f"[ad-agent] 구글에서 홈페이지 가게를 찾지 못함: {error.message}")
+            store = _google_only_store(place) if place else _google_only_store(
+                {"name": info["name"], "category": "음식점", "address": "", "lat": None, "lng": None})
+        source = f"url:{info['url']}"
     else:
         query = (query or "").strip()
         if not query:
-            raise AdAgentError("가게를 고르거나 이름·주소를 넣어 주세요", 400)
+            raise AdAgentError("가게를 고르거나 이름·주소·홈페이지 주소를 넣어 주세요", 400)
         place = places.search_place(query, deps.get("places_key"), deps["http"])
-        store = {"restaurant_id": None, "app_id": None, "name": place["name"], "category": place["category"],
-                 "icon": DEFAULT_ICON, "dong": "", "address": place["address"], "lat": place["lat"], "lng": place["lng"],
-                 "solo_reviews": None, "one_serving": None, "main_menus": []}
-        place_id, candidates = place["place_id"], place["photos"]
+        store = _google_only_store(place)
+        info = _site_info(place.get("website"), deps) if place.get("website") else None
+        site_photos = _site_candidates(info) if info else []
         source = f"google:{query}"
 
+    candidates = site_photos + (place["photos"] if place else [])
     got = _download(candidates, deps) if candidates else []
     copy = copywriter.write_ad(store, [g[1] for g in got], deps.get("gemini_key"), deps["http"],
                                model=deps.get("gemini_model"), mimes=[g[2] for g in got])
@@ -80,17 +149,22 @@ def create_draft(deps, restaurant_id=None, query=None):
     now = (deps.get("now") or _now)()
     card = {
         "id": (deps.get("new_id") or (lambda: uuid.uuid4().hex))(),
-        "restaurant_id": store["restaurant_id"], "app_id": store["app_id"], "place_id": place_id,
+        "restaurant_id": store["restaurant_id"], "app_id": store["app_id"], "place_id": place["place_id"] if place else None,
         "name": store["name"], "category": store["category"], "icon": store["icon"], "address": store["address"],
         "lat": store["lat"], "lng": store["lng"],
-        "photo_name": chosen["name"] if chosen else None,
-        "photo_attribution": chosen["attribution"] if chosen else None,
-        "photo_attribution_uri": chosen["attribution_uri"] if chosen else None,
         "photo_candidates": candidates,
         "headline": copy["headline"], "source": source, "status": "draft", "created_at": now, "updated_at": now,
     }
+    _set_photo(card, chosen)
     deps["ad_store"].save(card)
     return card
+
+
+def _set_photo(card, ref):
+    card.update(photo_name=ref["name"] if ref else None,
+                photo_attribution=ref["attribution"] if ref else None,
+                photo_attribution_uri=ref.get("attribution_uri") if ref else None,
+                photo_source=ref.get("source", "google") if ref else None)
 
 
 _MISSING = object()
@@ -108,12 +182,12 @@ def update_ad(ad_store, ad_id, headline=None, photo_name=_MISSING, status=None, 
         card["headline"] = text
     if photo_name is not _MISSING:
         if photo_name is None:
-            card.update(photo_name=None, photo_attribution=None, photo_attribution_uri=None)
+            _set_photo(card, None)
         else:
             ref = next((p for p in card.get("photo_candidates") or [] if p["name"] == photo_name), None)
             if not ref:
                 raise AdAgentError("이 가게의 사진 후보가 아니에요", 400)
-            card.update(photo_name=ref["name"], photo_attribution=ref["attribution"], photo_attribution_uri=ref["attribution_uri"])
+            _set_photo(card, ref)
     if status is not None:
         if status not in ("draft", "published"):
             raise AdAgentError("상태 값이 올바르지 않아요", 400)
@@ -124,17 +198,16 @@ def update_ad(ad_store, ad_id, headline=None, photo_name=_MISSING, status=None, 
 
 
 def refresh_photos(ad_store, card, api_key, http):
-    """만료된 사진 이름을 장소 번호로 새로 받는다. 고른 사진은 같은 순번, 없으면 첫 사진."""
+    """만료된 구글 사진 이름을 장소 번호로 새로 받는다. 홈페이지 사진은 그대로 둔다."""
     if not card.get("place_id"):
         return card
     fresh = places.place_photos(card["place_id"], api_key, http)
-    old = [p["name"] for p in card.get("photo_candidates") or []]
-    chosen = None
-    if card.get("photo_name") and fresh:
-        i = old.index(card["photo_name"]) if card["photo_name"] in old else 0
-        chosen = fresh[i] if i < len(fresh) else fresh[0]
-    card = dict(card, photo_candidates=fresh, photo_name=chosen["name"] if chosen else None,
-                photo_attribution=chosen["attribution"] if chosen else None,
-                photo_attribution_uri=chosen["attribution_uri"] if chosen else None, updated_at=_now())
+    old_google = [p for p in card.get("photo_candidates") or [] if p.get("source", "google") == "google"]
+    site_photos = [p for p in card.get("photo_candidates") or [] if p.get("source") == "site"]
+    card = dict(card, photo_candidates=site_photos + fresh, updated_at=_now())
+    if card.get("photo_source", "google") == "google" and card.get("photo_name"):
+        names = [p["name"] for p in old_google]
+        i = names.index(card["photo_name"]) if card["photo_name"] in names else 0
+        _set_photo(card, (fresh[i] if i < len(fresh) else fresh[0]) if fresh else None)
     ad_store.save(card)
     return card

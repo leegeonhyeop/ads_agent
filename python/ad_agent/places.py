@@ -6,7 +6,7 @@ from urllib.parse import quote
 from .errors import AdAgentError
 
 BASE = "https://places.googleapis.com/v1"
-FIELDS = "places.id,places.displayName,places.formattedAddress,places.location,places.primaryTypeDisplayName,places.photos"
+FIELDS = "places.id,places.displayName,places.formattedAddress,places.location,places.primaryTypeDisplayName,places.photos,places.websiteUri"
 MAX_PHOTOS = 10
 _PHOTO_NAME = re.compile(r"^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$")
 
@@ -26,7 +26,8 @@ def _photos(raw):
         if not valid_photo_name(p.get("name")):
             continue
         author = (p.get("authorAttributions") or [{}])[0]
-        out.append({"name": p["name"], "attribution": author.get("displayName", ""), "attribution_uri": author.get("uri", "")})
+        out.append({"name": p["name"], "attribution": author.get("displayName", ""), "attribution_uri": author.get("uri", ""),
+                    "source": "google"})
     return out
 
 
@@ -56,6 +57,7 @@ def search_place(query, api_key, http, near=None):
         "lng": loc.get("longitude"),
         "category": (place.get("primaryTypeDisplayName") or {}).get("text") or "음식점",
         "photos": _photos(place.get("photos")),
+        "website": place.get("websiteUri") or "",
     }
 
 
