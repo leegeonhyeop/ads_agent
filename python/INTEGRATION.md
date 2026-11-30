@@ -99,4 +99,4 @@ python -m unittest discover -s tests -t tests
 | `icons/icon-maskable-512.png` | 안드로이드가 동그라미 등으로 잘라도 캐릭터가 안 잘리는 판 |
 | `icons/favicon.ico`, `icons/favicon-32.png` | 브라우저 탭 |
 
-아이콘을 다시 만들려면 저장소 맨 위 `icons/make_icons.py`를 쓰세요: `python icons/make_icons.py icons/bobtori_lv1.png icons/out`
+아이콘을 다시 만들려면 저장소 맨 위 `icons/` 폴더의 프로그램을 써요. 밥톨이를 고해상도로 새로 그린 다음(`python icons/draw_bobtori.py icons/bobtori_hd_2048.png 2048`), 아이콘을 만들어요(`python icons/make_icons.py icons/bobtori_hd_2048.png icons/out`). 큰 판(1024px)과 캐릭터 그림(2048px, 투명 배경)도 함께 나와요.

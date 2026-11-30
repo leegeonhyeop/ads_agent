@@ -1,7 +1,7 @@
 """혼밥 밥친구 앱 아이콘 만들기: 앱 캐릭터 '밥톨이' Lv.1(삼각김밥) 그림으로 휴대폰 홈 화면 아이콘을 만든다.
 
 python make_icons.py <밥톨이 그림.png> <내보낼 폴더>
-만드는 것: apple-touch-icon.png(180), icon-192.png, icon-512.png, icon-maskable-512.png, favicon-32.png, favicon.ico,
+만드는 것: icon-1024.png, apple-touch-icon.png(180), icon-192.png, icon-512.png, icon-maskable-512.png, favicon-32.png, favicon.ico,
           preview.png(홈 화면 미리보기)
 """
 import os
@@ -101,6 +101,7 @@ def main():
     src = src.crop(src.getbbox())
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
+    icon(src, 1024, 0.80).convert("RGB").save(os.path.join(out, "icon-1024.png"), optimize=True)   # 앱스토어·인쇄용 큰 판
     icon(src, 180, 0.80).convert("RGB").save(os.path.join(out, "apple-touch-icon.png"), optimize=True)
     icon(src, 192, 0.80).save(os.path.join(out, "icon-192.png"), optimize=True)
     big = icon(src, 512, 0.80)
