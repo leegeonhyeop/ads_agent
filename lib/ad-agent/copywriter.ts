@@ -3,7 +3,10 @@ import { HEADLINE_MAX, type PlaceCandidate } from './types';
 export type InlineImage = { mimeType: string; base64: string };
 export type AdCopy = { photoIndex: number | null; headline: string };
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+/** Alias that Google keeps pointed at its current Flash model. Override with env GEMINI_MODEL. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest';
+const geminiUrl = (model: string) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
 /** Length in user-visible characters (code points), so 한글 counts as 1. */
 export const charLength = (s: string) => [...s].length;
@@ -34,14 +37,14 @@ function prompt(place: PlaceCandidate, count: number): string {
 export async function writeAd(
   place: PlaceCandidate,
   images: InlineImage[],
-  opts: { apiKey?: string; fetchFn: typeof fetch },
+  opts: { apiKey?: string; fetchFn: typeof fetch; model?: string },
 ): Promise<AdCopy> {
   const fallback: AdCopy = { photoIndex: images.length ? 0 : null, headline: fallbackHeadline(place) };
   if (!opts.apiKey) return fallback;
 
   let parsed: { photoIndex?: unknown; headline?: unknown };
   try {
-    const res = await opts.fetchFn(GEMINI_URL, {
+    const res = await opts.fetchFn(geminiUrl(opts.model || DEFAULT_GEMINI_MODEL), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey },
       signal: AbortSignal.timeout(20_000),

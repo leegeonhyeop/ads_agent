@@ -11,6 +11,7 @@ const PHOTOS_FOR_AI = 4;
 export type AgentDeps = {
   placesKey: string;
   geminiKey?: string;
+  geminiModel?: string;
   fetchFn: typeof fetch;
   store: AdStore;
   now?: () => Date;
@@ -43,7 +44,7 @@ export async function createDraft(raw: string, deps: AgentDeps): Promise<AdCard>
   const copy = await writeAd(
     place,
     downloaded.map((d) => d.image),
-    { apiKey: deps.geminiKey, fetchFn: deps.fetchFn },
+    { apiKey: deps.geminiKey, fetchFn: deps.fetchFn, model: deps.geminiModel },
   );
 
   const chosen = copy.photoIndex === null ? null : downloaded[copy.photoIndex]?.ref ?? null;

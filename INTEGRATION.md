@@ -22,6 +22,7 @@ app/admin/ads/           ← 관리자 화면
 |---|---|---|
 | `GOOGLE_PLACES_API_KEY` | ✅ | Google Cloud에서 **Places API (New)** 를 사용 설정한 키 |
 | `ADMIN_PASSWORD` | ✅ | 관리자 화면 비밀번호 |
+| `GEMINI_MODEL` | 선택 | 기본 `gemini-flash-lite-latest`. 구글이 모델을 내리면 여기서 바꾸세요 |
 | `GEMINI_API_KEY` | 선택 | 없으면 첫 사진 + 기본 문구로 만들어요 (https://aistudio.google.com 에서 무료 발급) |
 
 - 내 컴퓨터: 프로젝트 루트에 `.env.local` (git에 올리지 마세요)

@@ -41,7 +41,7 @@ describe('writeAd', () => {
     const fetchFn = vi.fn().mockResolvedValue(gemini({ photoIndex: 2, headline: '혼밥 성지 국밥집' }));
     expect(await writeAd(place, three, { apiKey: 'g', fetchFn })).toEqual({ photoIndex: 2, headline: '혼밥 성지 국밥집' });
     const [url, init] = fetchFn.mock.calls[0];
-    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent');
+    expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent');
     expect(init.headers['x-goog-api-key']).toBe('g');
     expect(String(url)).not.toContain('g&');
     const body = JSON.parse(init.body);
@@ -78,5 +78,13 @@ describe('writeAd with non-object JSON', () => {
   it('unwraps a one-element array answer', async () => {
     const fetchFn = vi.fn().mockResolvedValue(gemini([{ photoIndex: 2, headline: '혼밥 성지' }]));
     expect(await writeAd(place, three, { apiKey: 'g', fetchFn })).toEqual({ photoIndex: 2, headline: '혼밥 성지' });
+  });
+});
+
+describe('writeAd model choice', () => {
+  it('uses the model passed in opts', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(gemini({ photoIndex: 0, headline: '혼밥 성지' }));
+    await writeAd(place, three, { apiKey: 'g', fetchFn, model: 'gemini-3.8-flash' });
+    expect(fetchFn.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
   });
 });

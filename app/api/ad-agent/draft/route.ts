@@ -13,6 +13,7 @@ export async function POST(req: Request) {
     const card = await createDraft(typeof body.input === 'string' ? body.input : '', {
       placesKey: process.env.GOOGLE_PLACES_API_KEY ?? '',
       geminiKey: process.env.GEMINI_API_KEY || undefined,
+      geminiModel: process.env.GEMINI_MODEL || undefined,
       fetchFn: fetch,
       store: getStore(),
     });
