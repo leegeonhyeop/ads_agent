@@ -51,14 +51,17 @@ class FakeHttp:
         self.rules = list(rules)  # (조건 함수 또는 url 안의 글자, 응답 또는 응답 함수)
         self.calls = []
 
-    def __call__(self, method, url, headers=None, body=None, timeout=10):
-        self.calls.append({"method": method, "url": url, "headers": headers or {}, "body": body})
+    def __call__(self, method, url, headers=None, body=None, timeout=10, limit=None, pin_ip=None):
+        self.calls.append({"method": method, "url": url, "headers": headers or {}, "body": body,
+                           "limit": limit, "pin_ip": pin_ip})
         for match, reply in self.rules:
             ok = match(method, url) if callable(match) else match in url
             if ok:
                 out = reply(method, url, headers, body) if callable(reply) else reply
                 if isinstance(out, Exception):
                     raise out
+                if limit is not None and out[2] is not None and len(out[2]) > limit + 1:  # 진짜처럼 limit+1 에서 끊음
+                    out = (out[0], out[1], out[2][:limit + 1])
                 return out
         raise AssertionError(f"예상하지 못한 요청: {method} {url}")
 

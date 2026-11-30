@@ -48,7 +48,10 @@
     if (ad.app_id && typeof window.detail === 'function') {   // 앱 안의 가게 상세
       try { window.detail(ad.app_id); return; } catch (e) { /* 아래로 */ }
     }
-    window.open(`https://map.kakao.com/link/map/${encodeURIComponent(ad.name)},${ad.lat},${ad.lng}`, '_blank', 'noopener');
+    const link = ad.lat != null && ad.lng != null
+      ? `https://map.kakao.com/link/map/${encodeURIComponent(ad.name)},${ad.lat},${ad.lng}`
+      : `https://map.kakao.com/?q=${encodeURIComponent(ad.name)}`;   // 좌표를 모르는 가게는 이름으로 검색
+    window.open(link, '_blank', 'noopener');
   }
 
   function load() {

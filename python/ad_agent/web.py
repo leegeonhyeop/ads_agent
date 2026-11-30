@@ -51,19 +51,28 @@ def _deps(ctx):
                 gemini_model=ctx.env.get("GEMINI_MODEL") or None, resolve=ctx.resolve)
 
 
-def _photo(ctx, name, width):
+IMAGE_HEADERS = {"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"}
+ADMIN_IMAGE_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def _photo(ctx, name, width, admin):
+    """누구나: 게시된 광고가 고른 사진만. 관리자: 모든 광고의 모든 후보 (미리보기용)."""
     is_site = name.startswith(("https://", "http://"))
     if not is_site and not places.valid_photo_name(name):
         return _json(400, {"error": "사진 이름이 올바르지 않아요"})
-    card = next((c for c in ctx.ad_store.list()
-                 if c.get("photo_name") == name or any(p["name"] == name for p in c.get("photo_candidates") or [])), None)
-    if not card:  # 저장된 광고의 사진만 대신 불러온다
+    if admin:
+        card = next((c for c in ctx.ad_store.list()
+                     if c.get("photo_name") == name or any(p["name"] == name for p in c.get("photo_candidates") or [])), None)
+    else:
+        card = next((c for c in ctx.ad_store.list() if c.get("status") == "published" and c.get("photo_name") == name), None)
+    if not card:  # 저장된 광고의 사진만, 밖으로 요청하기 전에 거른다
         return _json(404, {"error": "사진을 찾지 못했어요"})
+    headers = ADMIN_IMAGE_HEADERS if admin else IMAGE_HEADERS
     if is_site:
         got = site.fetch_image(name, ctx.http, ctx.resolve or site._default_resolve)
         if not got:
             return _json(502, {"error": "사진을 불러오지 못했어요"})
-        return 200, got[1], got[0], {"Cache-Control": "public, max-age=86400"}
+        return 200, got[1], got[0], dict(headers)
     try:
         w = min(1200, max(100, int(width or 400)))
     except ValueError:
@@ -71,22 +80,23 @@ def _photo(ctx, name, width):
     key = ctx.env.get("GOOGLE_PLACES_API_KEY", "")
     status, image, mime = places.fetch_photo(name, w, key, ctx.http)
     if status == 200:
-        return 200, mime, image, {"Cache-Control": "public, max-age=86400"}
-    if 400 <= status < 500 and card.get("place_id"):  # 사진 이름 만료 -> 새로 받아 같은 순번 사진으로
-        index = next((i for i, p in enumerate(card.get("photo_candidates") or []) if p["name"] == name), 0)
+        return 200, mime, image, dict(headers)
+    if status in (400, 404) and card.get("place_id"):  # 사진 이름 만료일 때만 새로 받는다 (403 권한 문제는 아님)
+        index = next((i for i, p in enumerate(p for p in card.get("photo_candidates") or [] if p.get("source", "google") == "google")
+                      if p["name"] == name), 0)
         fresh = agent.refresh_photos(ctx.ad_store, card, key, ctx.http)
-        new_name = fresh["photo_name"] if card.get("photo_name") == name else \
-            (fresh["photo_candidates"][index]["name"] if index < len(fresh["photo_candidates"]) else None)
+        google = [p for p in fresh["photo_candidates"] if p.get("source", "google") == "google"]
+        new_name = fresh["photo_name"] if card.get("photo_name") == name else (google[index]["name"] if index < len(google) else None)
         if new_name:
             status, image, mime = places.fetch_photo(new_name, w, key, ctx.http)
             if status == 200:
-                return 200, mime, image, {"Cache-Control": "public, max-age=86400"}
+                return 200, mime, image, dict(headers)
     return _json(502, {"error": "사진을 불러오지 못했어요"})
 
 
 def _get(ctx, q, headers):
     if "photo" in q:
-        return _photo(ctx, q["photo"], q.get("w"))
+        return _photo(ctx, q["photo"], q.get("w"), is_admin(ctx.env, headers))
     if "search" in q or "all" in q:
         if not is_admin(ctx.env, headers):
             return _json(401, {"error": "관리자 비밀번호가 맞지 않아요"})

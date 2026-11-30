@@ -26,8 +26,11 @@ def context():
 
 def serve(handler, method):
     """BaseHTTPRequestHandler 하나를 처리한다 (Vercel 함수와 run_ads_local.py가 같이 씀)."""
-    length = int(handler.headers.get("Content-Length") or 0)
-    if length > MAX_BODY:
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        length = -1
+    if length < 0 or length > MAX_BODY:
         status, ctype, data, extra = web._json(413, {"error": "보낸 값이 너무 커요"})
     else:
         body = handler.rfile.read(length) if length else b""

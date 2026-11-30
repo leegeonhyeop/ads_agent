@@ -91,13 +91,38 @@ def _norm(text):
     return re.sub(r"\s+", "", text or "").lower()
 
 
+MIN_MATCH_NAME = 3            # "국밥", "분식"처럼 짧은 이름으로는 DB 가게를 고르지 않는다
+AREA = (35.8690, 128.5955)    # 동성로 가운데 (팀원 앱 real_stores.AREA)
+AREA_RADIUS_M = 5000          # DB에 없는 가게를 구글로 찾을 때 이보다 멀면 다른 지역 가게로 본다
+
+
 def _db_match(stores, name):
-    """홈페이지 이름과 같은 팀 DB 가게 (이름이 서로 포함될 때만)."""
-    for s in search_stores(stores, name, limit=3):
-        a, b = _norm(s["name"]), _norm(name)
-        if a and b and (a in b or b in a):
-            return s
+    """홈페이지 이름과 맞는 팀 DB 가게. 지점이 여러 곳이면 관리자가 고르게 한다(409)."""
+    b = _norm(name)
+    if len(b) < MIN_MATCH_NAME:
+        return None
+    hits = [s for s in search_stores(stores, name, limit=20) if b in _norm(s["name"]) or _norm(s["name"]) in b]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        names = ", ".join(s["name"] for s in hits[:6]) + (" …" if len(hits) > 6 else "")
+        raise AdAgentError(f"'{name}' 지점이 팀 DB에 여러 곳이에요 ({names}). 검색칸에 지점 이름을 넣어 골라 주세요", 409)
     return None
+
+
+def _google_in_area(name, deps):
+    """DB에 없는 가게를 동성로 근처에서 구글로 찾는다. 멀면 None."""
+    if not deps.get("places_key"):
+        return None
+    try:
+        place = places.search_place(name, deps["places_key"], deps["http"], near=AREA)
+    except AdAgentError as error:
+        print(f"[ad-agent] 구글에서 가게를 찾지 못함: {error.message}")
+        return None
+    if place["lat"] is None or distance_m(AREA[0], AREA[1], place["lat"], place["lng"]) > AREA_RADIUS_M:
+        print(f"[ad-agent] 구글 결과가 동성로에서 멀어서 쓰지 않음: {place['name']}")
+        return None
+    return place
 
 
 def _google_only_store(place):
@@ -124,10 +149,7 @@ def create_draft(deps, restaurant_id=None, url=None, query=None):
         if store:
             place = _google_for(store, deps)
         else:
-            try:
-                place = places.search_place(info["name"], deps.get("places_key"), deps["http"]) if deps.get("places_key") else None
-            except AdAgentError as error:
-                print(f"[ad-agent] 구글에서 홈페이지 가게를 찾지 못함: {error.message}")
+            place = _google_in_area(info["name"], deps)
             store = _google_only_store(place) if place else _google_only_store(
                 {"name": info["name"], "category": "음식점", "address": "", "lat": None, "lng": None})
         source = f"url:{info['url']}"
@@ -198,16 +220,18 @@ def update_ad(ad_store, ad_id, headline=None, photo_name=_MISSING, status=None, 
 
 
 def refresh_photos(ad_store, card, api_key, http):
-    """만료된 구글 사진 이름을 장소 번호로 새로 받는다. 홈페이지 사진은 그대로 둔다."""
+    """만료된 구글 사진 이름을 장소 번호로 새로 받는다. 홈페이지 사진은 그대로 둔다.
+    저장할 때는 가장 최근 카드를 다시 읽어 사진 칸만 바꾼다 (그 사이 관리자가 고친 문구·상태를 덮지 않게)."""
     if not card.get("place_id"):
         return card
     fresh = places.place_photos(card["place_id"], api_key, http)
-    old_google = [p for p in card.get("photo_candidates") or [] if p.get("source", "google") == "google"]
-    site_photos = [p for p in card.get("photo_candidates") or [] if p.get("source") == "site"]
-    card = dict(card, photo_candidates=site_photos + fresh, updated_at=_now())
-    if card.get("photo_source", "google") == "google" and card.get("photo_name"):
+    latest = ad_store.get(card["id"]) or card
+    old_google = [p for p in latest.get("photo_candidates") or [] if p.get("source", "google") == "google"]
+    site_photos = [p for p in latest.get("photo_candidates") or [] if p.get("source") == "site"]
+    out = dict(latest, photo_candidates=site_photos + fresh, updated_at=_now())
+    if latest.get("photo_source", "google") == "google" and latest.get("photo_name"):
         names = [p["name"] for p in old_google]
-        i = names.index(card["photo_name"]) if card["photo_name"] in names else 0
-        _set_photo(card, (fresh[i] if i < len(fresh) else fresh[0]) if fresh else None)
-    ad_store.save(card)
-    return card
+        i = names.index(latest["photo_name"]) if latest["photo_name"] in names else 0
+        _set_photo(out, (fresh[i] if i < len(fresh) else fresh[0]) if fresh else None)
+    ad_store.save(out)
+    return out

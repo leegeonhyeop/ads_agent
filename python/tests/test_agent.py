@@ -293,3 +293,36 @@ class UrlDraftTest(unittest.TestCase):
         place = {**DB_STORE_PLACE, "websiteUri": "https://www.instagram.com/x", "photos": []}
         card = agent.create_draft(self.deps(self.http(place=place)), restaurant_id="MA002")
         self.assertIsNone(card["photo_name"])
+
+
+class MatchingTest(UrlDraftTest):
+    def test_chain_with_several_branches_asks_admin_to_choose(self):
+        branch = dict(stores.get_store(self.stores, "MA003"), restaurant_id="MA004", app_id=1004, name="미진분식 2호점")
+        self.stores = self.stores + [branch]
+        page = '<meta property="og:site_name" content="미진분식">'
+        with self.assertRaises(AdAgentError) as e:
+            agent.create_draft(self.deps(self.http(page=page)), url="https://shop.example")
+        self.assertEqual(e.exception.status, 409)
+        self.assertIn("미진분식 2호점", e.exception.message)
+
+    def test_same_name_plus_other_branch_still_asks(self):
+        branch = dict(stores.get_store(self.stores, "MA002"), restaurant_id="MA009", name="동성로 돼지국밥 2호점")
+        self.stores = self.stores + [branch]
+        with self.assertRaises(AdAgentError) as e:
+            agent.create_draft(self.deps(self.http()), url="https://shop.example")   # 사이트 이름 = "동성로 돼지국밥"
+        self.assertEqual(e.exception.status, 409)
+
+    def test_short_generic_site_name_does_not_match_db(self):
+        page = '<meta property="og:site_name" content="국밥">'
+        card = agent.create_draft(self.deps(self.http(page=page)), url="https://shop.example")
+        self.assertIsNone(card["restaurant_id"])
+
+    def test_google_result_far_from_dongseongro_is_ignored(self):
+        page = '<meta property="og:site_name" content="서울에만 있는 라멘집">'
+        seoul = {**DB_STORE_PLACE, "displayName": {"text": "서울 라멘"}, "location": {"latitude": 37.5, "longitude": 127.0}}
+        http = self.http(place=seoul, page=page)
+        card = agent.create_draft(self.deps(http), url="https://shop.example")
+        self.assertEqual(card["name"], "서울에만 있는 라멘집")
+        self.assertIsNone(card["lat"])
+        body = json.loads(next(c for c in http.calls if "searchText" in c["url"])["body"])
+        self.assertIn("locationBias", body)

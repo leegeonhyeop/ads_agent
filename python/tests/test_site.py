@@ -96,3 +96,26 @@ class ReadSiteTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardeningTest(unittest.TestCase):
+    def test_nonstandard_ports_are_blocked(self):
+        http = FakeHttp()
+        with self.assertRaises(AdAgentError):
+            site.read_site("https://shop.example:8080/", http, resolve=PUBLIC)
+        self.assertEqual(http.calls, [])
+
+    def test_requests_are_pinned_to_checked_ip_with_limit(self):
+        http = FakeHttp(("shop.example", html("<title>미진분식</title>")))
+        site.read_site("https://shop.example", http, resolve=PUBLIC)
+        self.assertEqual(http.calls[0]["pin_ip"], "93.184.216.34")
+        self.assertEqual(http.calls[0]["limit"], site.MAX_HTML)
+
+    def test_meta_charset_euc_kr(self):
+        page = '<meta charset="euc-kr"><title>미진분식</title>'.encode("euc-kr")
+        http = FakeHttp(("shop.example", (200, {"content-type": "text/html"}, page)))
+        self.assertEqual(site.read_site("https://shop.example", http, resolve=PUBLIC)["name"], "미진분식")
+
+    def test_unknown_charset_falls_back_to_utf8(self):
+        http = FakeHttp(("shop.example", (200, {"content-type": "text/html; charset=none"}, "<title>미진분식</title>".encode())))
+        self.assertEqual(site.read_site("https://shop.example", http, resolve=PUBLIC)["name"], "미진분식")

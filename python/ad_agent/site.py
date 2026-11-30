@@ -5,6 +5,7 @@
 - 인스타·네이버·카카오 같은 플랫폼 링크는 가게 이름을 알 수 없으니 막고 안내한다.
 - HTML 500KB, 이미지 3MB까지만. 이미지는 jpeg/png/webp/gif 만.
 """
+import codecs
 import html as htmllib
 import ipaddress
 import re
@@ -53,10 +54,14 @@ def _is_platform(host):
 
 
 def check_url(url, resolve):
-    """읽어도 되는 주소인지. 아니면 AdAgentError(422)."""
+    """읽어도 되는 주소인지 확인하고, 접속할 IP 하나를 돌려준다. 아니면 AdAgentError(422)."""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
-    if parts.scheme not in ("http", "https") or not host:
+    try:
+        port = parts.port
+    except ValueError:
+        raise AdAgentError(BLOCKED, 422)
+    if parts.scheme not in ("http", "https") or not host or port not in (None, 80, 443):
         raise AdAgentError(BLOCKED, 422)
     if _is_platform(host):
         raise AdAgentError(PLATFORM, 422)
@@ -66,13 +71,15 @@ def check_url(url, resolve):
         raise AdAgentError(UNREADABLE, 422)
     if not ips or any(not ip.is_global for ip in ips):
         raise AdAgentError(BLOCKED, 422)
+    return str(ips[0])
 
 
 def _get(url, http, resolve, accept, limit):
     """리다이렉트를 3번까지 직접 따라가며 매번 주소를 다시 확인한다."""
     for _ in range(4):
-        check_url(url, resolve)
-        status, headers, body = http("GET", url, {"User-Agent": "Mozilla/5.0 (compatible; HonbapAdAgent/1.0)", "Accept": accept}, None, 5)
+        ip = check_url(url, resolve)  # 검사한 그 IP로 접속 (DNS를 다시 묻는 사이에 내부 IP로 바뀌는 것 방지)
+        status, headers, body = http("GET", url, {"User-Agent": "Mozilla/5.0 (compatible; HonbapAdAgent/1.0)", "Accept": accept},
+                                     None, 8, limit=limit, pin_ip=ip)
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             url = urljoin(url, headers["location"])
             continue
@@ -128,6 +135,19 @@ def parse_page(page, base_url):
     return name, out[:MAX_IMAGES]
 
 
+def _decode(body, ctype):
+    """헤더 charset → <meta charset> → utf-8 순서. 모르는 이름이면 utf-8."""
+    found = (re.search(r"charset=[\"']?([\w-]+)", ctype, re.I)
+             or re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4096], re.I))
+    name = found.group(1) if found else "utf-8"
+    name = name.decode("ascii", "ignore") if isinstance(name, bytes) else name
+    try:
+        codecs.lookup(name)
+    except LookupError:
+        name = "utf-8"
+    return body.decode(name, errors="replace")
+
+
 def read_site(url, http, resolve=_default_resolve):
     """-> {"url", "name", "images": [절대 주소]}. 못 읽으면 AdAgentError(422)."""
     url = normalize_url(url)
@@ -139,10 +159,10 @@ def read_site(url, http, resolve=_default_resolve):
     except Exception as error:
         print(f"[ad-agent] 홈페이지 읽기 실패: {type(error).__name__}")
         raise AdAgentError(UNREADABLE, 422)
-    if status != 200 or body is None or "text/html" not in (headers.get("content-type") or ""):
+    ctype = (headers.get("content-type") or "").lower()
+    if status != 200 or body is None or not ("text/html" in ctype or "xhtml" in ctype):
         raise AdAgentError(UNREADABLE, 422)
-    charset = re.search(r"charset=([\w-]+)", headers.get("content-type", ""), re.I)
-    page = body.decode(charset.group(1) if charset else "utf-8", errors="replace")
+    page = _decode(body, ctype)
     name, images = parse_page(page, final)
     if not name:
         raise AdAgentError(UNREADABLE, 422)

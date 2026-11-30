@@ -94,9 +94,9 @@ class WebTest(unittest.TestCase):
         self.assertFalse(any("evil" in c["url"] for c in self.http.calls))
         self.assertEqual(self.call("GET", "photo=places/zz/photos/q")[0], 404)
         self.draft()
-        status, data, ctype, extra = self.call("GET", "photo=places/G1/photos/a&w=99999")
+        status, data, ctype, extra = self.call("GET", "photo=places/G1/photos/a&w=99999", pw="pw-123")  # 초안은 관리자만
         self.assertEqual((status, data, ctype), (200, b"PNG", "image/png"))
-        self.assertIn("max-age", extra["Cache-Control"])
+        self.assertEqual(extra["X-Content-Type-Options"], "nosniff")  # 관리자 미리보기는 캐시하지 않음 (no-store)
         media = [c for c in self.http.calls if "/media?" in c["url"]][-1]
         self.assertIn("maxWidthPx=1200", media["url"])
 
@@ -153,3 +153,64 @@ class WebUrlTest(unittest.TestCase):
         status, out = self.post({"action": "draft", "url": "https://www.instagram.com/x"})
         self.assertEqual(status, 422)
         self.assertIn("플랫폼", out["error"])
+
+
+class ProxyScopeTest(unittest.TestCase):
+    def setUp(self):
+        db, ids = make_db()
+        self.store = MemoryStore()
+        self.media_status = 200
+        place = {"id": "G1", "displayName": {"text": "x"}, "location": {"latitude": 35.8681, "longitude": 128.5941},
+                 "photos": [{"name": "places/G1/photos/a"}, {"name": "places/G1/photos/b"}]}
+
+        def media(method, url, headers, body):
+            if self.media_status != 200:
+                return json_reply({"error": {}}, self.media_status)
+            return json_reply({"photoUri": "https://lh3.googleusercontent.com/p"})
+        self.http = FakeHttp(
+            ("searchText", json_reply({"places": [place]})),
+            ("/media?", media),
+            ("googleusercontent", (200, {"content-type": "image/png"}, b"PNG")),
+            ("places/G1", json_reply({"photos": [{"name": "places/G1/photos/A2"}, {"name": "places/G1/photos/B2"}]})),
+            ("generateContent", json_reply({"candidates": [{"content": {"parts": [{"text": '{"photoIndex":0,"headline":"국밥"}'}]}}]})),
+        )
+        self.ctx = web.Context(env={"ADMIN_PASSWORD": "pw-123", "GOOGLE_PLACES_API_KEY": "k", "GEMINI_API_KEY": "g"},
+                               stores=stores.load_stores(db, ids), ad_store=self.store, http=self.http)
+        status, _, data, _ = web.handle(self.ctx, "POST", "", {"x-admin-password": "pw-123"},
+                                        json.dumps({"action": "draft", "restaurant_id": "MA002"}).encode())
+        self.card = json.loads(data)
+
+    def photo(self, name, admin=False):
+        h = {"x-admin-password": "pw-123"} if admin else {}
+        return web.handle(self.ctx, "GET", f"photo={name}", h, b"")
+
+    def publish(self):
+        web.handle(self.ctx, "POST", "", {"x-admin-password": "pw-123"},
+                   json.dumps({"action": "update", "id": self.card["id"], "status": "published"}).encode())
+
+    def test_anonymous_sees_only_chosen_photo_of_published_ads(self):
+        self.assertEqual(self.photo("places/G1/photos/a")[0], 404)          # 초안
+        self.assertEqual(self.photo("places/G1/photos/a", admin=True)[0], 200)
+        self.publish()
+        status, _, _, extra = self.photo("places/G1/photos/a")
+        self.assertEqual(status, 200)
+        self.assertEqual(extra["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(self.photo("places/G1/photos/b")[0], 404)          # 고르지 않은 후보
+        self.assertEqual(self.photo("places/G1/photos/b", admin=True)[0], 200)
+
+    def test_403_does_not_trigger_refresh(self):
+        self.publish()
+        self.media_status = 403
+        self.assertEqual(self.photo("places/G1/photos/a")[0], 502)
+        self.assertFalse(any(c["url"].endswith("/places/G1") for c in self.http.calls))
+
+    def test_expired_name_refreshes_without_overwriting_admin_edits(self):
+        self.publish()
+        stale = self.store.get(self.card["id"])
+        web.handle(self.ctx, "POST", "", {"x-admin-password": "pw-123"},
+                   json.dumps({"action": "update", "id": self.card["id"], "headline": "관리자가 고침"}).encode())
+        from ad_agent import agent
+        out = agent.refresh_photos(self.store, stale, "k", self.http)
+        self.assertEqual(out["photo_name"], "places/G1/photos/A2")
+        saved = self.store.get(self.card["id"])
+        self.assertEqual((saved["headline"], saved["status"]), ("관리자가 고침", "published"))

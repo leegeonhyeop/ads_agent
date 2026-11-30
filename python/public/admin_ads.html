@@ -136,15 +136,35 @@ function select(id) {
   cur = ads.find(a => a.id === id) || null;
   $('#edit').hidden = !cur; if (!cur) return;
   $('#editTitle').textContent = `미리보기 · ${cur.status === 'published' ? '✅ 게시 중' : '📝 초안'}`;
-  $('#preview').innerHTML = HonbapAds.adRow(cur);
+  // 초안 사진은 관리자만 볼 수 있어서, 비밀번호를 붙여 받아 화면에 넣는다
+  $('#preview').innerHTML = HonbapAds.adRow({ ...cur, photo_name: null }) +
+    `<p class="muted" style="margin:6px 0 0">📍 ${esc(cur.address || '주소 없음')}${cur.restaurant_id ? ' · 팀 DB 가게' : ' · 구글/홈페이지로 찾은 가게'} — 지점이 맞는지 확인하세요</p>`;
+  if (cur.photo_name) authImg($('#preview .ico'), cur.photo_name, true);
   const c = cur.photo_candidates || [];
-  $('#thumbs').innerHTML = (c.length ? c.map(p => `<button class="${p.name === cur.photo_name ? 'on' : ''}" data-photo="${esc(p.name)}" title="${esc(p.attribution)}"><img src="/api/ads?photo=${encodeURIComponent(p.name)}&w=200" alt="사진 후보" loading="lazy"></button>`).join('')
+  $('#thumbs').innerHTML = (c.length ? c.map(p => `<button class="${p.name === cur.photo_name ? 'on' : ''}" data-photo="${esc(p.name)}" title="${esc(p.source === 'site' ? '가게 홈페이지' : p.attribution)}"><img alt="사진 후보"></button>`).join('')
     : '<span class="muted">홈페이지·구글에서 사진을 찾지 못했어요. 업종 아이콘으로 보여요.</span>') +
     (c.length ? `<button data-photo="" class="${cur.photo_name ? '' : 'on'}" style="font-size:12px">사진 없이</button>` : '');
-  $('#thumbs').querySelectorAll('[data-photo]').forEach(b => b.onclick = () => update({ photo_name: b.dataset.photo || null }));
+  $('#thumbs').querySelectorAll('[data-photo]').forEach(b => {
+    b.onclick = () => update({ photo_name: b.dataset.photo || null });
+    if (b.dataset.photo) authImg(b, b.dataset.photo);
+  });
   $('#headline').value = cur.headline; count();
   $('#publish').textContent = cur.status === 'published' ? '게시 취소' : '게시';
   $('#publish').className = cur.status === 'published' ? '' : 'primary';
+}
+const blobs = new Map();   // 사진 이름 -> 화면용 주소 (한 번 받은 건 다시 받지 않음)
+async function authImg(box, name, replace) {
+  try {
+    if (!blobs.has(name)) {
+      const r = await fetch('/api/ads?photo=' + encodeURIComponent(name) + '&w=200', { headers: { 'x-admin-password': pw } });
+      if (!r.ok) throw new Error(r.status);
+      blobs.set(name, URL.createObjectURL(await r.blob()));
+    }
+    const img = replace ? document.createElement('img') : box.querySelector('img');
+    img.src = blobs.get(name);
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit';
+    if (replace) box.replaceChildren(img);
+  } catch (e) { if (!replace) box.querySelector('img').alt = '사진을 못 불러왔어요'; }
 }
 function count() { const n = [...$('#headline').value.trim()].length; $('#count').textContent = `${n} / ${MAX}자`; $('#count').style.color = n > MAX || !n ? '#c00' : ''; $('#saveHeadline').disabled = !n || n > MAX; }
 $('#headline').oninput = count;
