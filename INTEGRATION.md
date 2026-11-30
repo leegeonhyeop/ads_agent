@@ -73,16 +73,22 @@ const sb = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_
 class SupabaseStore implements AdStore {
   async list() { const { data } = await sb.from('ad_cards').select('data'); return (data ?? []).map((r) => r.data as AdCard); }
   async get(id: string) { const { data } = await sb.from('ad_cards').select('data').eq('id', id).maybeSingle(); return (data?.data as AdCard) ?? null; }
-  async save(card: AdCard) { await sb.from('ad_cards').upsert({ id: card.id, data: card }); }
-  async remove(id: string) { const { count } = await sb.from('ad_cards').delete({ count: 'exact' }).eq('id', id); return (count ?? 0) > 0; }
+  async save(card: AdCard) { const { error } = await sb.from('ad_cards').upsert({ id: card.id, data: card }); if (error) throw error; }
+  async remove(id: string) { const { count, error } = await sb.from('ad_cards').delete({ count: 'exact' }).eq('id', id); if (error) throw error; return (count ?? 0) > 0; }
 }
 
 export function getStore(): AdStore { return (store ??= new SupabaseStore()); }
 ```
 
+### 구글 사진 이름은 만료돼요
+구글 장소 사진의 이름(`places/.../photos/...`)은 시간이 지나면 바뀌거나 만료돼요. 그래서 이렇게 처리해요.
+- 사진 API가 4xx를 받으면 저장된 `placeId`로 사진 목록을 다시 받아 카드를 갱신하고, 새 사진을 보여줘요.
+- 그래도 안 되면 카드에 업종 이모지가 대신 나와요.
+- 구글 약관상 장기 보관해도 되는 건 `placeId`뿐이에요. 사진이나 장소 정보를 우리 서버에 따로 복사해 두지 마세요.
+
 ## 5. 관리자 로그인 바꾸기 (선택)
 
-사이트에 이미 로그인 기능이 있으면 `lib/ad-agent/auth.ts`의 `isAdmin(req)`를 그 세션 확인으로 바꾸세요. 지금은 `x-admin-password` 헤더와 `ADMIN_PASSWORD`를 비교해요.
+사이트에 이미 로그인 기능이 있으면 `lib/ad-agent/auth.ts`의 `isAdmin(req)`를 그 세션 확인으로 바꾸세요. 지금은 `x-admin-password` 헤더와 `ADMIN_PASSWORD`를 비교해요. 시도 횟수 제한이 없으니 **비밀번호는 길고 추측하기 어렵게** 정하세요.
 
 ## API 요약
 
@@ -93,4 +99,4 @@ export function getStore(): AdStore { return (store ??= new SupabaseStore()); }
 | GET | `/api/ad-agent/ads?all=1` | 관리자 | 전체(초안 포함) |
 | PATCH | `/api/ad-agent/ads/{id}` | 관리자 | `{ headline?, photoName?, status? }` |
 | DELETE | `/api/ad-agent/ads/{id}` | 관리자 | 삭제 |
-| GET | `/api/ad-agent/photo?name=&w=` | 누구나 | 저장된 광고의 사진만 대신 불러옴 |
+| GET | `/api/ad-agent/photo?name=&w=` | 누구나 | 저장된 광고의 사진만 대신 불러옴 (만료 시 자동 갱신) |

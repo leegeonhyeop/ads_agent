@@ -77,3 +77,37 @@ describe('updateAd', () => {
     await expect(updateAd('nope', { status: 'published' }, memoryStore())).rejects.toMatchObject({ status: 404 });
   });
 });
+
+import { refreshCardPhotos } from '@/lib/ad-agent';
+
+describe('refreshCardPhotos', () => {
+  const fresh = (names: string[]) =>
+    vi.fn().mockResolvedValue(json({ photos: names.map((name) => ({ name, widthPx: 1, heightPx: 1, authorAttributions: [{ displayName: 'new-' + name.slice(-1) }] })) }));
+
+  it('keeps the same position in the new photo list and saves', async () => {
+    const store = memoryStore([makeAd({ photoName: 'places/p/photos/b' })]);
+    const card = (await store.get('ad1'))!;
+    const out = await refreshCardPhotos(card, store, { apiKey: 'k', fetchFn: fresh(['places/p/photos/A2', 'places/p/photos/B2']) });
+    expect(out.photoName).toBe('places/p/photos/B2');
+    expect(out.photoAttribution).toBe('new-2');
+    expect(out.photoCandidates.map((p) => p.name)).toEqual(['places/p/photos/A2', 'places/p/photos/B2']);
+    expect((await store.get('ad1'))!.photoName).toBe('places/p/photos/B2');
+  });
+  it('falls back to the first photo when the list got shorter', async () => {
+    const store = memoryStore([makeAd({ photoName: 'places/p/photos/b' })]);
+    const out = await refreshCardPhotos((await store.get('ad1'))!, store, { apiKey: 'k', fetchFn: fresh(['places/p/photos/Z']) });
+    expect(out.photoName).toBe('places/p/photos/Z');
+  });
+  it('clears the photo when the place has none left', async () => {
+    const store = memoryStore([makeAd()]);
+    const out = await refreshCardPhotos((await store.get('ad1'))!, store, { apiKey: 'k', fetchFn: fresh([]) });
+    expect(out.photoName).toBeNull();
+    expect(out.photoAttribution).toBeNull();
+  });
+  it('leaves a card with no photo unchanged in choice (stays null)', async () => {
+    const store = memoryStore([makeAd({ photoName: null, photoAttribution: null })]);
+    const out = await refreshCardPhotos((await store.get('ad1'))!, store, { apiKey: 'k', fetchFn: fresh(['places/p/photos/A2']) });
+    expect(out.photoName).toBeNull();
+    expect(out.photoCandidates).toHaveLength(1);
+  });
+});

@@ -7,13 +7,23 @@ const MAX_PHOTOS = 10;
 
 export type PlacesOptions = { apiKey: string; fetchFn: typeof fetch };
 
+type RawPhoto = { name: string; widthPx?: number; heightPx?: number; authorAttributions?: { displayName?: string }[] };
+
+const mapPhotos = (photos: RawPhoto[] | undefined): PhotoRef[] =>
+  (photos ?? []).slice(0, MAX_PHOTOS).map((ph) => ({
+    name: ph.name,
+    widthPx: ph.widthPx ?? 0,
+    heightPx: ph.heightPx ?? 0,
+    attribution: ph.authorAttributions?.[0]?.displayName ?? '',
+  }));
+
 type RawPlace = {
   id: string;
   displayName?: { text?: string };
   formattedAddress?: string;
   location?: { latitude?: number; longitude?: number };
   primaryTypeDisplayName?: { text?: string };
-  photos?: { name: string; widthPx?: number; heightPx?: number; authorAttributions?: { displayName?: string }[] }[];
+  photos?: RawPhoto[];
 };
 
 function requireKey(apiKey: string) {
@@ -42,12 +52,7 @@ export async function searchPlace(query: string, opts: PlacesOptions): Promise<P
   const p = data.places?.[0];
   if (!p) throw new AdAgentError('가게를 찾지 못했어요. 상호명과 동네를 함께 넣어 보세요', 404);
 
-  const photos: PhotoRef[] = (p.photos ?? []).slice(0, MAX_PHOTOS).map((ph) => ({
-    name: ph.name,
-    widthPx: ph.widthPx ?? 0,
-    heightPx: ph.heightPx ?? 0,
-    attribution: ph.authorAttributions?.[0]?.displayName ?? '',
-  }));
+  const photos = mapPhotos(p.photos);
 
   return {
     placeId: p.id,
@@ -58,6 +63,23 @@ export async function searchPlace(query: string, opts: PlacesOptions): Promise<P
     category: p.primaryTypeDisplayName?.text ?? '음식점',
     photos,
   };
+}
+
+/**
+ * Fresh photo list for a known place. Google photo names expire, so stored names are
+ * re-resolved from the place ID (which may be stored indefinitely) when they stop working.
+ */
+export async function getPlacePhotos(placeId: string, opts: PlacesOptions): Promise<PhotoRef[]> {
+  requireKey(opts.apiKey);
+  const res = await opts.fetchFn(`${BASE}/places/${encodeURIComponent(placeId)}`, {
+    headers: { 'X-Goog-Api-Key': opts.apiKey, 'X-Goog-FieldMask': 'photos' },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) {
+    console.error('[ad-agent] Place details failed', res.status, (await res.text().catch(() => '')).slice(0, 300));
+    throw new AdAgentError(`구글 장소 정보를 다시 불러오지 못했어요 (${res.status})`, 502);
+  }
+  return mapPhotos(((await res.json()) as { photos?: RawPhoto[] }).photos);
 }
 
 export async function fetchPhoto(photoName: string, maxWidthPx: number, opts: PlacesOptions): Promise<Response> {

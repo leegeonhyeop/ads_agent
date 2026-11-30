@@ -91,3 +91,22 @@ describe('fetchPhoto', () => {
     expect(init.headers['X-Goog-Api-Key']).toBe('secret');
   });
 });
+
+import { getPlacePhotos } from '@/lib/ad-agent/places';
+
+describe('getPlacePhotos', () => {
+  it('reads fresh photos for a place id with a photos field mask', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(json({ photos: place.photos }));
+    const photos = await getPlacePhotos('ChIJabc', { apiKey: 'k', fetchFn });
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe('https://places.googleapis.com/v1/places/ChIJabc');
+    expect(init.headers['X-Goog-FieldMask']).toBe('photos');
+    expect(init.headers['X-Goog-Api-Key']).toBe('k');
+    expect(photos.map((p) => p.name)).toEqual(['places/ChIJabc/photos/p1', 'places/ChIJabc/photos/p2']);
+    expect(photos[0].attribution).toBe('김혼밥');
+  });
+  it('throws 502 on Google error', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(json({}, 404));
+    await expect(getPlacePhotos('gone', { apiKey: 'k', fetchFn })).rejects.toMatchObject({ status: 502 });
+  });
+});

@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import type { PublicAdCard } from '@/lib/ad-agent/types';
 
 const CATEGORY_EMOJI: [RegExp, string][] = [
@@ -19,6 +22,9 @@ const kakaoMapLink = (ad: Pick<PublicAdCard, 'name' | 'lat' | 'lng'>) =>
 
 /** In-feed ad card for the store list. Always shows the "광고" label and photo credit. */
 export function AdCard({ ad, href }: { ad: PublicAdCard; href?: string }) {
+  // If the photo fails (e.g. expired Google photo name), show the category emoji tile instead of a broken image.
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const showPhoto = ad.photoName !== null && failedPhoto !== ad.photoName;
   return (
     <a
       href={href ?? kakaoMapLink(ad)}
@@ -31,9 +37,10 @@ export function AdCard({ ad, href }: { ad: PublicAdCard; href?: string }) {
       }}
     >
       <div style={{ flex: '0 0 88px' }}>
-        {ad.photoName ? (
+        {showPhoto && ad.photoName ? (
           <img
             src={photoUrl(ad.photoName, 300)}
+            onError={() => setFailedPhoto(ad.photoName)}
             alt={`${ad.name} 사진`}
             width={88}
             height={88}
@@ -48,7 +55,7 @@ export function AdCard({ ad, href }: { ad: PublicAdCard; href?: string }) {
             {emojiFor(ad.category)}
           </div>
         )}
-        {ad.photoName && ad.photoAttribution !== null && (
+        {showPhoto && ad.photoAttribution !== null && (
           <div style={{ fontSize: 9, color: '#999', marginTop: 3, lineHeight: 1.2, wordBreak: 'keep-all' }}>
             사진: {ad.photoAttribution || '구글 사용자'} / Google
           </div>

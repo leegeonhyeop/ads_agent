@@ -3,4 +3,4 @@
 export * from './types';
 export * from './interleave';
 export { type AdStore, JsonFileStore, getStore } from './store';
-export { createDraft, updateAd, type AgentDeps, type AdPatch } from './agent';
+export { createDraft, updateAd, refreshCardPhotos, type AgentDeps, type AdPatch } from './agent';

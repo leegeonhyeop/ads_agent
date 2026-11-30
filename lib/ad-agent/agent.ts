@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeAd, charLength, type InlineImage } from './copywriter';
 import { resolveSearchQuery } from './input';
-import { fetchPhoto, searchPlace } from './places';
+import { fetchPhoto, getPlacePhotos, searchPlace, type PlacesOptions } from './places';
 import type { AdStore } from './store';
 import { AdAgentError, HEADLINE_MAX, type AdCard, type AdStatus, type PhotoRef } from './types';
 
@@ -101,6 +101,28 @@ export async function updateAd(id: string, patch: AdPatch, store: AdStore, now: 
   }
 
   next.updatedAt = now().toISOString();
+  await store.save(next);
+  return next;
+}
+
+/**
+ * Re-resolve a card's photos from its place ID (stored photo names expire).
+ * Keeps the chosen photo's position when possible, else the first photo; keeps "no photo" as is.
+ */
+export async function refreshCardPhotos(card: AdCard, store: AdStore, opts: PlacesOptions, now: () => Date = () => new Date()): Promise<AdCard> {
+  const photos = await getPlacePhotos(card.placeId, opts);
+  let chosen: PhotoRef | null = null;
+  if (card.photoName !== null && photos.length > 0) {
+    const oldIndex = card.photoCandidates.findIndex((p) => p.name === card.photoName);
+    chosen = photos[oldIndex] ?? photos[0];
+  }
+  const next: AdCard = {
+    ...card,
+    photoCandidates: photos,
+    photoName: chosen?.name ?? null,
+    photoAttribution: chosen ? chosen.attribution : null,
+    updatedAt: now().toISOString(),
+  };
   await store.save(next);
   return next;
 }
