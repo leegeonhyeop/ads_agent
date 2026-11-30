@@ -79,3 +79,24 @@ python -m unittest discover -s tests -t tests
   - 이미지는 jpeg·png·webp·gif만, 3MB까지만 받아요.
   - 사진 프록시는 저장된 광고의 사진만 내보내요.
 - **체인점 홈페이지**(예: 맘스터치)는 팀 DB에서 이름이 맞는 첫 지점으로 연결돼요. 미리보기에서 지점을 꼭 확인하세요. 다른 지점이면 검색으로 그 지점을 골라 다시 만들면 돼요.
+
+---
+
+# 앱 아이콘 (밥톨이 삼각김밥)
+
+휴대폰에서 "홈 화면에 추가"했을 때와 브라우저 탭에 보이는 아이콘이에요. 앱 캐릭터 **'밥톨이' Lv.1(삼각김밥)** 그림을 앱 색(크림 → 살구) 배경에 올렸어요.
+
+1. 복사: `public/icons/` 폴더 통째로, `public/manifest.webmanifest`, `apply_icon_patch.py`
+2. `python apply_icon_patch.py`를 실행하면 `index.html`의 `<title>` 바로 아래에 아이콘 태그가 들어가요. 여러 번 실행해도 한 번만 들어가요.
+3. 배포하고 휴대폰에서 확인해요.
+   - 아이폰: 사파리 → 공유 → 홈 화면에 추가
+   - 안드로이드: 크롬 ⋮ → 홈 화면에 추가
+
+| 파일 | 쓰이는 곳 |
+|---|---|
+| `icons/apple-touch-icon.png` (180) | 아이폰 홈 화면 |
+| `icons/icon-192.png`, `icons/icon-512.png` | 안드로이드 홈 화면·시작 화면 |
+| `icons/icon-maskable-512.png` | 안드로이드가 동그라미 등으로 잘라도 캐릭터가 안 잘리는 판 |
+| `icons/favicon.ico`, `icons/favicon-32.png` | 브라우저 탭 |
+
+아이콘을 다시 만들려면 저장소 맨 위 `icons/make_icons.py`를 쓰세요: `python icons/make_icons.py icons/bobtori_lv1.png icons/out`

@@ -25,6 +25,22 @@ STATIC = {"/ads.js": ("ads.js", "application/javascript; charset=utf-8"),
           "/admin_ads.html": ("admin_ads.html", "text/html; charset=utf-8")}
 
 
+ASSET_TYPES = {".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json"}
+
+
+def _asset(path):
+    """앱 아이콘(/icons/…)과 /manifest.webmanifest. public 폴더 밖은 열지 않는다."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in ASSET_TYPES or not (path.startswith("/icons/") or path == "/manifest.webmanifest"):
+        return None
+    rel = path.lstrip("/")
+    public = os.path.join(HERE, "public")
+    full = os.path.normpath(os.path.join(public, rel))
+    if not full.startswith(public + os.sep) or not os.path.isfile(full):
+        return None
+    return rel, ASSET_TYPES[ext]
+
+
 class Handler(phone_app.Handler):
     def _ads(self):
         return self.path.split("?")[0] == "/api/ads"
@@ -32,7 +48,8 @@ class Handler(phone_app.Handler):
     def do_GET(self):
         if self._ads():
             return serve(self, "GET")
-        static = STATIC.get(self.path.split("?")[0])
+        path = self.path.split("?")[0]
+        static = STATIC.get(path) or _asset(path)
         if static and self.host_ok():
             with open(os.path.join(HERE, "public", static[0]), "rb") as file:
                 return self.send(200, file.read(), static[1])
