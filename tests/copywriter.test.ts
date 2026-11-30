@@ -69,3 +69,14 @@ describe('writeAd', () => {
     expect(await writeAd(place, three, { apiKey: 'g', fetchFn })).toEqual({ photoIndex: 0, headline: fallbackHeadline(place) });
   });
 });
+
+describe('writeAd with non-object JSON', () => {
+  it('falls back when Gemini returns null', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(gemini('null'));
+    expect(await writeAd(place, three, { apiKey: 'g', fetchFn })).toEqual({ photoIndex: 0, headline: fallbackHeadline(place) });
+  });
+  it('unwraps a one-element array answer', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(gemini([{ photoIndex: 2, headline: '혼밥 성지' }]));
+    expect(await writeAd(place, three, { apiKey: 'g', fetchFn })).toEqual({ photoIndex: 2, headline: '혼밥 성지' });
+  });
+});

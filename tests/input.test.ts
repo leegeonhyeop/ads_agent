@@ -69,3 +69,29 @@ describe('resolveSearchQuery', () => {
     await expect(resolveSearchQuery('https://empty.example', fetchFn)).rejects.toMatchObject({ status: 422 });
   });
 });
+
+describe('platform and generic links', () => {
+  it.each([
+    'https://www.instagram.com/honbap_shop',
+    'https://naver.me/xAbC12',
+    'https://map.naver.com/p/entry/place/123',
+    'https://m.place.naver.com/restaurant/123',
+    'https://blog.naver.com/someone/1',
+    'https://place.map.kakao.com/12345',
+    'https://linktr.ee/honbap',
+  ])('rejects %s with 422 without fetching', async (url) => {
+    const fetchFn = vi.fn();
+    await expect(resolveSearchQuery(url, fetchFn)).rejects.toMatchObject({ status: 422 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each(['Instagram', '네이버 지도', 'NAVER', '카카오맵', 'Home', '홈'])('rejects a page whose only name is "%s"', async (name) => {
+    const fetchFn = vi.fn().mockResolvedValue(htmlResponse(`<meta property="og:site_name" content="${name}"><title>${name}</title>`));
+    await expect(resolveSearchQuery('https://shop.example', fetchFn)).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('prefers a specific og:title over a generic site name', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(htmlResponse('<meta property="og:site_name" content="Home"><meta property="og:title" content="혼밥식당">'));
+    expect(await resolveSearchQuery('https://shop.example', fetchFn)).toBe('혼밥식당');
+  });
+});

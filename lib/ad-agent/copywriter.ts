@@ -61,7 +61,10 @@ export async function writeAd(
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-    parsed = JSON.parse(text);
+    const raw: unknown = JSON.parse(text);
+    const obj = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof obj !== 'object' || obj === null) throw new Error(`Gemini returned non-object JSON: ${text.slice(0, 100)}`);
+    parsed = obj as typeof parsed;
   } catch (e) {
     console.warn('[ad-agent] Gemini failed, using fallback', e);
     return fallback;

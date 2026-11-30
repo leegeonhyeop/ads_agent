@@ -46,10 +46,37 @@ export function extractSiteInfo(html: string): { title: string | null; siteName:
 }
 
 const UNREADABLE = '이 링크에서 가게 정보를 못 읽었어요. 가게 주소를 넣어 주세요';
+const PLATFORM = '인스타·네이버·카카오 같은 플랫폼 링크는 가게 이름을 알 수 없어요. "상호명 + 동네"나 가게 주소를 넣어 주세요';
+
+/** Hosts whose pages describe the platform, not the shop (would search Places for "Instagram" etc.). */
+const PLATFORM_HOSTS = [
+  'instagram.com', 'naver.me', 'naver.com', 'kakao.com', 'kakao.co.kr', 'daum.net', 'linktr.ee',
+  'facebook.com', 'fb.me', 'youtube.com', 'youtu.be', 'tiktok.com', 'x.com', 'twitter.com',
+  'google.com', 'goo.gl', 'baemin.com', 'yogiyo.co.kr', 'coupangeats.com', 'catchtable.co.kr',
+];
+
+export function isPlatformUrl(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return PLATFORM_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+const GENERIC_NAMES = new Set(
+  ['instagram', 'naver', '네이버', '네이버 지도', '네이버지도', 'naver map', '카카오맵', 'kakaomap', '카카오', 'kakao',
+    'daum', '다음', 'facebook', 'youtube', 'linktree', 'home', 'homepage', '홈', '홈페이지', 'index', 'main', '메인', 'welcome']
+    .map((n) => n.toLowerCase()),
+);
+
+const isGenericName = (name: string) => GENERIC_NAMES.has(name.trim().toLowerCase());
 
 export async function resolveSearchQuery(raw: string, fetchFn: typeof fetch): Promise<string> {
   const input = classifyInput(raw);
   if (input.kind === 'address') return input.text;
+  if (isPlatformUrl(input.url)) throw new AdAgentError(PLATFORM, 422);
 
   let html: string;
   try {
@@ -67,7 +94,7 @@ export async function resolveSearchQuery(raw: string, fetchFn: typeof fetch): Pr
   }
 
   const info = extractSiteInfo(html);
-  const name = info.siteName ?? info.title;
+  const name = [info.siteName, info.title].find((n): n is string => !!n && !isGenericName(n));
   if (!name) throw new AdAgentError(UNREADABLE, 422);
   return name;
 }
